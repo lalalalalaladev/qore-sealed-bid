@@ -6,12 +6,14 @@
  * Usage:
  *   QORE_MNEMONIC="word1 word2 ..." npx tsx scripts/run-register-kem.ts
  */
-import { createClient, TxClient, deriveUnifiedAccount } from "@qorechain/sdk";
-import { DirectSecp256k1HdWallet } from "@cosmjs/proto-signing";
 import {
-  buildRegisterKemKeyMessage,
-  generateSealKeys,
-} from "@qorechain/qoreseal";
+  createClient,
+  EthNativeSigner,
+  deriveUnifiedAccount,
+  getJson,
+} from "@qorechain/sdk";
+import { StargateClient } from "@cosmjs/stargate";
+import { generateSealKeys } from "@qorechain/qoreseal";
 
 async function main() {
   const mnemonic = process.env.QORE_MNEMONIC;
@@ -28,19 +30,22 @@ async function main() {
       evmRpc: "https://evm-testnet.qore.host",
     },
   });
-  // Wallet has a registered PQC key on-chain, so its txs must be hybrid-signed
-  // (secp256k1 + ML-DSA-87). The PQC keypair is derived from the same mnemonic.
+  // The QoreX wallet is a unified eth-native account (60' path, keccak address):
+  // cosmjs's standard signer derives the wrong (118'/ripemd160) address, so use
+  // the SDK's EthNativeSigner, which signs eth_secp256k1 + hybrid (ML-DSA-87).
   const acc = await deriveUnifiedAccount(mnemonic);
-  const wallet = await DirectSecp256k1HdWallet.fromMnemonic(mnemonic, {
-    prefix: "qor",
+  const address = acc.cosmos;
+  const transport = await StargateClient.connect(sdk.network.endpoints.rpc);
+  const chainId = await transport.getChainId();
+  const auth = (await getJson(
+    `https://api-testnet.qore.host/cosmos/auth/v1beta1/accounts/${address}`,
+  )) as { account: { account_number: string; sequence: string } };
+  const accountNumber = BigInt(auth.account.account_number);
+  const sequence = BigInt(auth.account.sequence);
+  const signer = new EthNativeSigner(acc, {
+    rest: "https://api-testnet.qore.host",
   });
-  const client = await TxClient.connect({
-    rpcEndpoint: sdk.network.endpoints.rpc,
-    signer: wallet,
-    pqcKeypair: acc.pqc,
-    rest: sdk.network.endpoints.rest,
-  });
-  const address = client.senderAddress;
+  const fee = { amount: [{ denom: "uqor", amount: "45000" }], gas: "300000" };
   console.log("Auctioneer (wallet) address:", address);
   if (address !== "qor147w6st206ypnr39ggxmduqc62pzn3mq8tzt0c6") {
     console.error(
@@ -50,21 +55,32 @@ async function main() {
   }
 
   const sealKeys = generateSealKeys();
-  const regMsg = buildRegisterKemKeyMessage({
-    sender: address,
-    mlkemPublicKey: sealKeys.mlkemPublicKey,
-  });
+  // NOTE: buildRegisterKemKeyMessage returns RAW protobuf bytes; the registry
+  // re-encodes via fromPartial, which drops raw bytes and yields an empty
+  // sender ("empty address string is not allowed"). Pass the message as a
+  // plain object so the registry encodes it correctly.
+  const regMsg = {
+    typeUrl: "/qorechain.pqc.v1.MsgRegisterKEMKey",
+    value: {
+      sender: address,
+      algorithmId: 2,
+      publicKey: sealKeys.mlkemPublicKey,
+    },
+  };
   console.log(
     "KEM Registry Msg:",
     regMsg.typeUrl,
-    `(${regMsg.value.length} bytes)`,
+    `(key ${sealKeys.mlkemPublicKey.length} bytes)`,
   );
 
-  const res = await client.signAndBroadcast(
-    [regMsg],
-    "auto",
-    "QoreSealedBid: Register KEM Key (ML-KEM-1024)",
-  );
+  const res = await signer.signAndBroadcast(transport, {
+    accountNumber,
+    sequence,
+    chainId,
+    messages: [regMsg],
+    fee,
+    memo: "QoreSealedBid: Register KEM Key (ML-KEM-1024)",
+  });
   console.log(
     "MsgRegisterKEMKey txHash:",
     res.transactionHash,
