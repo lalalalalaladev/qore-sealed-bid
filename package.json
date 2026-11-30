@@ -1,0 +1,29 @@
+{
+  "name": "qore-sealed-bid",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Post-Quantum Sealed-Bid Auction & Envelope Studio on QoreChain using ML-KEM-1024 + X25519 + ML-DSA-87",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "seal:cli": "tsx scripts/sealed-bid-cli.ts"
+  },
+  "dependencies": {
+    "@qorechain/qoreseal": "^0.1.0",
+    "@qorechain/qoresign": "^0.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.11",
+    "vitest": "^3.0.5"
+  }
+}
